@@ -186,6 +186,7 @@ struct S2C_BulletDelete {
 struct S2C_OtherReloading {	//S2C_OTHERRELOADING
 	unsigned char size;
 	PACKET_TYPE   type;
+	short player_id;
 };
 
 struct S2C_CantMove {	//S2C_CANTMOVE

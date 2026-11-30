@@ -185,7 +185,35 @@ void C2S_RecvForwardInfo(PacketJob job)
 }
 
 // ¹ÎÁ¦
-void C2S_RecvReloadingInfo(PacketJob job) {}
+void C2S_RecvReloadingInfo(PacketJob job)
+{
+	if (job.packet.size() != sizeof(C2S_Reloading)) return;
+
+	EnterCriticalSection(&cs);
+	const auto targets = clients;
+	LeaveCriticalSection(&cs);
+
+	short playerId = -1;
+	for (const auto& source : targets) {
+		if (source && source->socket == job.client_sock && source->player.isalive) {
+			playerId = source->player.PlayerID;
+			break;
+		}
+	}
+	if (playerId < 0) return;
+
+	S2C_OtherReloading response{};
+	response.size = static_cast<unsigned char>(sizeof(response));
+	response.type = S2C_OTHERRELOADING;
+	response.player_id = playerId;
+	std::vector<unsigned char> bytes(sizeof(response));
+	std::memcpy(bytes.data(), &response, sizeof(response));
+
+	for (const auto& target : targets) {
+		if (target && target->player.PlayerID >= 0 && target->player.PlayerID != playerId)
+			target->outgoing.job_push(bytes);
+	}
+}
 
 void S2C_SendPlayerMoveInfo(short player_id, float x, float z)
 {
