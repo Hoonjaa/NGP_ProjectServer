@@ -16,7 +16,7 @@ struct BoundingBox {
 	float width;
 	float height;
 	float depth;
-	BoundingBox() : center(0, 0, 0), width(1.0f), height(1.0f), depth(1.0f) {}
+	BoundingBox() : center(0, 0, 0), width(0.05f), height(0.05f), depth(0.05f) {}
 	BoundingBox(float3 center, float w, float h) : center(center), width(w), height(h) {}
 	BoundingBox(float3 center, float w, float h, float d) : center(center), width(w), height(h), depth(d) {}
 
@@ -68,10 +68,10 @@ struct PlayerInfo {
 
 		Pos_x = 0.0f; //임시
 		Pos_z = 6.0f; //임시
-		BB.center = float3(Pos_x, 2.5f, Pos_z);
-		BB.width = 3.0f;
-		BB.height = 5.0f;
-		BB.depth = 3.0f;
+		BB.center = float3(Pos_x, 1.05f, Pos_z);
+		BB.width = 1.0f;
+		BB.height = 1.9f;
+		BB.depth = 1.0f;
 
 		HP = 200;
 		Kill = 0;
@@ -117,7 +117,7 @@ struct PlayerInfo {
 	{
 		Pos_x = x;
 		Pos_z = z;
-		BB.center = float3(x, 2.5f, z);
+		BB.center = float3(x, 1.05f, z);
 	}
 
 	BoundingBox GetBB() const { return BB; }
