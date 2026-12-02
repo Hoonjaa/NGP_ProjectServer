@@ -444,6 +444,26 @@ void S2C_SendBulletDeleteInfo(short player_id, unsigned int index)
 	}
 }
 
+void S2C_SendGameStateInfo(unsigned char state)
+{
+	EnterCriticalSection(&cs);
+	const auto targets = clients;
+	LeaveCriticalSection(&cs);
+
+	S2C_GameState packet{};
+	packet.size = static_cast<unsigned char>(sizeof(packet));
+	packet.type = S2C_GAMESTATE;
+	packet.state = static_cast<unsigned char>(state);
+
+	std::vector<unsigned char> bytes(sizeof(packet));
+	std::memcpy(bytes.data(), &packet, sizeof(packet));
+
+	for (const auto& target : targets) {
+		if (target && target->player.PlayerID >= 0)
+			target->outgoing.job_push(bytes);
+	}
+}
+
 void S2C_LogoutClient(SOCKET socket)
 {
 	std::shared_ptr<ClientSession> disconnected;

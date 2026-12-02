@@ -10,9 +10,29 @@
 #include <cstring>
 #include <iostream>
 
+namespace {
+	enum class GameState {
+		Waiting,
+		Countdown,
+		Playing
+	};
+	GameState gameState = GameState::Waiting;
+}
+constexpr int requiredPlayers = 3;
+int loggedInCount = 0;
+
+void StartGame()
+{
+	gameState = GameState::Playing;
+	S2C_SendGameStateInfo(static_cast<unsigned char>(gameState));
+}
+
+Timer countdownTimer(1.0 / 3.0, StartGame);
+
 DWORD WINAPI worker_thread(LPVOID arg)
 {
 	Timer logicTimer(60, Logic);
+	Timer StateCheckTimer(20, CheckGameState);
 
 	JobContainer<PacketJob>* workContainer = static_cast<JobContainer<PacketJob>*>(arg);
 	PacketJob job = {};
@@ -34,13 +54,17 @@ DWORD WINAPI worker_thread(LPVOID arg)
 		std::cout << "Logic TPS: " << logicTimer.GetTPS() << std::endl;
 
 
-		if (!workContainer->TryPop(job))
+		if (!workContainer->TryPop(job)) {
+			StateCheckTimer.Update();
 			continue;
+		}
 
 		if (job.kind == PacketJob::Kind::Stop)
 			break;
 		if (job.kind == PacketJob::Kind::Disconnect) {
 			S2C_LogoutClient(job.client_sock);
+			if (gameState == GameState::Countdown && loggedInCount < requiredPlayers)
+				CheckGameState();
 			continue;
 		}
 
@@ -93,16 +117,26 @@ void Logic()
 	const auto targets = clients;
 	LeaveCriticalSection(&cs);
 
+	loggedInCount = 0;
 	for (const auto& source : targets) {
 		if (!source || source->player.PlayerID < 0)
 			continue;
-
-		source->player.Update();
-		S2C_SendPlayerMoveInfo(source->player.PlayerID, source->player.Pos_x, source->player.Pos_z);
-		S2C_SendOtherMoveInfo(source->player.PlayerID);
+		loggedInCount++;
 	}
 
-	CheckBulletPlayerCollision(targets);
+	if (gameState != GameState::Countdown) {
+		for (const auto& source : targets) {
+			if (!source || source->player.PlayerID < 0)
+				continue;
+
+			source->player.Update();
+			S2C_SendPlayerMoveInfo(source->player.PlayerID, source->player.Pos_x, source->player.Pos_z);
+			S2C_SendOtherMoveInfo(source->player.PlayerID);
+		}
+	}
+
+	if (gameState == GameState::Playing)
+		CheckBulletPlayerCollision(targets);
 }
 
 
@@ -178,4 +212,53 @@ void PlayerInfo::Update()
 		S2C_SendBulletMoveInfo(PlayerID, index, bullet->position);
 		++it;
 	}
+}
+
+void CheckGameState()
+{
+	if (gameState == GameState::Playing)
+		return;
+
+	if (loggedInCount != requiredPlayers) {
+		if (gameState == GameState::Countdown) {
+			gameState = GameState::Waiting;
+			S2C_SendGameStateInfo(static_cast<unsigned char>(gameState));
+		}
+		return;
+	}
+
+	if (gameState == GameState::Waiting) {
+		const SpawnPoint spawns[] = {
+			{-20.0f, -20.0f},
+			{ 20.0f, -15.0f},
+			{ 10.0f,  20.0f},
+		};
+
+		EnterCriticalSection(&cs);
+		const auto targets = clients;
+		LeaveCriticalSection(&cs);
+
+		for (const auto& session : targets) {
+			if (!session || session->player.PlayerID < 0)
+				return;
+		}
+
+		const int offset = rand() % 3;
+
+		for (const auto& session : targets) {
+			auto& player = session->player;
+			const auto& spawn = spawns[(player.PlayerID + offset) % 3];
+
+			player.SetPosition(spawn.x, spawn.z);
+			S2C_SendPlayerMoveInfo(player.PlayerID, spawn.x, spawn.z);
+			S2C_SendOtherMoveInfo(player.PlayerID);
+		}
+
+		gameState = GameState::Countdown;
+		S2C_SendGameStateInfo(static_cast<unsigned char>(gameState));
+		countdownTimer.Reset();
+		return;
+	}
+
+	countdownTimer.Update();
 }
