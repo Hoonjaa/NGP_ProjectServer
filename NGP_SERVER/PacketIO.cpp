@@ -464,6 +464,28 @@ void S2C_SendGameStateInfo(unsigned char state)
 	}
 }
 
+void S2C_SendGameEndInfo(const PlayerInfo& winner)
+{
+	EnterCriticalSection(&cs);
+	const auto targets = clients;
+	LeaveCriticalSection(&cs);
+
+	S2C_GameEnd packet{};
+	packet.size = static_cast<unsigned char>(sizeof(packet));
+	packet.type = S2C_GAMEEND;
+	packet.winner_id = winner.PlayerID;
+	std::memcpy(packet.winner_name, winner.name, sizeof(packet.winner_name));
+	packet.winner_name[sizeof(packet.winner_name) - 1] = '\0';
+
+	std::vector<unsigned char> bytes(sizeof(packet));
+	std::memcpy(bytes.data(), &packet, sizeof(packet));
+
+	for (const auto& target : targets) {
+		if (target && target->player.PlayerID >= 0)
+			target->outgoing.job_push(bytes);
+	}
+}
+
 void S2C_LogoutClient(SOCKET socket)
 {
 	std::shared_ptr<ClientSession> disconnected;

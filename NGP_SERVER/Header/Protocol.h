@@ -209,5 +209,7 @@ struct S2C_GameStart {	//S2C_GAMESTART
 struct S2C_GameEnd {	//S2C_GAMEEND
 	unsigned char size;
 	PACKET_TYPE   type;
+	short winner_id;
+	char winner_name[10];
 };
 #pragma pack(pop)

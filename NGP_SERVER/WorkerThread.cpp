@@ -14,17 +14,28 @@ namespace {
 	enum class GameState {
 		Waiting,
 		Countdown,
-		Playing
+		Playing,
+		Finished
 	};
 	GameState gameState = GameState::Waiting;
 }
 constexpr int requiredPlayers = 3;
 int loggedInCount = 0;
+const PlayerInfo* winner = nullptr;
 
 void StartGame()
 {
 	gameState = GameState::Playing;
 	S2C_SendGameStateInfo(static_cast<unsigned char>(gameState));
+}
+
+void FinishGame(const PlayerInfo& winner)
+{
+	if (gameState != GameState::Playing)
+		return;
+
+	gameState = GameState::Finished;
+	S2C_SendGameEndInfo(winner);
 }
 
 Timer countdownTimer(1.0 / 3.0, StartGame);
@@ -95,6 +106,11 @@ DWORD WINAPI worker_thread(LPVOID arg)
 			if (!loggedIn) continue;
 		}
 
+		if (gameState == GameState::Finished &&
+			(packetType == C2S_MOVEINFO || packetType == C2S_SHOOTINFO ||
+				packetType == C2S_FORWARDINFO || packetType == C2S_RELOADING)) {
+			continue;
+		}
 		switch (packetType)
 		{
 		case C2S_LOGIN:         C2S_RecvLoginInfo(job);          break;
@@ -113,6 +129,9 @@ DWORD WINAPI worker_thread(LPVOID arg)
 
 void Logic()
 {
+	if (gameState == GameState::Finished)
+		return;
+
 	EnterCriticalSection(&cs);
 	const auto targets = clients;
 	LeaveCriticalSection(&cs);
@@ -122,6 +141,15 @@ void Logic()
 		if (!source || source->player.PlayerID < 0)
 			continue;
 		loggedInCount++;
+		if (gameState == GameState::Playing && !winner &&
+			source->player.Kill >= 20) {
+			winner = &source->player;
+		}
+	}
+
+	if (winner) {
+		FinishGame(*winner);
+		return;
 	}
 
 	if (gameState != GameState::Countdown) {
@@ -216,7 +244,7 @@ void PlayerInfo::Update()
 
 void CheckGameState()
 {
-	if (gameState == GameState::Playing)
+	if (gameState == GameState::Playing || gameState == GameState::Finished)
 		return;
 
 	if (loggedInCount != requiredPlayers) {
