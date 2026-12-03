@@ -28,7 +28,9 @@ enum PACKET_TYPE {
 	S2C_GAMESTATE,
 	S2C_GAMESTART,
 	S2C_GAMEEND,
-	S2C_OTHERLOGOUT
+	S2C_OTHERLOGOUT,
+	C2S_RESTARTVOTE,
+	S2C_RESTARTVOTE
 };
 #pragma pack(push, 1) 
 struct C2S_Login {	//C2S_LOGIN
@@ -211,5 +213,16 @@ struct S2C_GameEnd {	//S2C_GAMEEND
 	PACKET_TYPE   type;
 	short winner_id;
 	char winner_name[10];
+};
+struct C2S_RestartVote {
+	unsigned char size;
+	PACKET_TYPE type;
+};
+
+struct S2C_RestartVote {
+	unsigned char size;
+	PACKET_TYPE type;
+	unsigned char votes;
+	unsigned char requiredVotes;
 };
 #pragma pack(pop)

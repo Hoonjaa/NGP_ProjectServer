@@ -6,13 +6,13 @@
 
 
 
-void C2S_RecvLoginInfo(PacketJob job) 
+std::shared_ptr<ClientSession> C2S_RecvLoginInfo(const PacketJob& job)
 {
-	if (job.packet.size() != sizeof(C2S_Login)) return;
+	if (job.packet.size() != sizeof(C2S_Login)) return {};
 
 	C2S_Login login{};
 	std::memcpy(&login, job.packet.data(), sizeof(login));
-	if (login.size != sizeof(login) || login.type != C2S_LOGIN) return;
+	if (login.size != sizeof(login) || login.type != C2S_LOGIN) return {};
 
 	EnterCriticalSection(&cs);
 	auto targets = clients;
@@ -28,7 +28,7 @@ void C2S_RecvLoginInfo(PacketJob job)
 			usedIDs[id] = true;
 	}
 
-	if (!source || source->player.PlayerID >= 0) return;
+	if (!source || source->player.PlayerID >= 0) return {};
 	short playerID = -1;
 	for (std::size_t i = 0; i < usedIDs.size(); ++i) {
 		if (!usedIDs[i]) {
@@ -36,10 +36,10 @@ void C2S_RecvLoginInfo(PacketJob job)
 			break;
 		}
 	}
-	if (playerID < 0) return;
+	if (playerID < 0) return {};
 
 	SpawnPoint spawn{};
-	if (!TrySelectSpawnPoint(targets, spawn)) return;
+	if (!TrySelectSpawnPoint(targets, spawn)) return {};
 
 	source->player.SetPosition(spawn.x, spawn.z);
 	std::memcpy(source->player.name, login.name, sizeof(source->player.name));
@@ -57,7 +57,7 @@ void C2S_RecvLoginInfo(PacketJob job)
 	result.player_id = playerID;
 	result.x = spawn.x;
 	result.z = spawn.z;
-	if (!queuePacket(*source, result)) return;
+	if (!queuePacket(*source, result)) return {};
 	source->player.PlayerID = playerID;
 
 	S2C_OtherLogin newcomer{}; // 새로운 플레이어 정보를 다른 클라이언트에게 전송
@@ -81,6 +81,7 @@ void C2S_RecvLoginInfo(PacketJob job)
 		std::memcpy(existing.name, target->player.name, sizeof(existing.name));
 		queuePacket(*source, existing);
 	}
+	return source;
 }
 // 민제
 void C2S_RecvMoveInfo(PacketJob job) 
@@ -444,46 +445,43 @@ void S2C_SendBulletDeleteInfo(short player_id, unsigned int index)
 	}
 }
 
-void S2C_SendGameStateInfo(unsigned char state)
-{
-	EnterCriticalSection(&cs);
-	const auto targets = clients;
-	LeaveCriticalSection(&cs);
+namespace {
+	template <typename Packet>
+	void SendGamePacket(const Packet& packet, ClientSession* recipient = nullptr)
+	{
+		const auto* begin = reinterpret_cast<const unsigned char*>(&packet);
+		const std::vector<unsigned char> bytes(begin, begin + sizeof(packet));
+		if (recipient) {
+			recipient->outgoing.job_push(bytes);
+			return;
+		}
 
-	S2C_GameState packet{};
-	packet.size = static_cast<unsigned char>(sizeof(packet));
-	packet.type = S2C_GAMESTATE;
-	packet.state = static_cast<unsigned char>(state);
-
-	std::vector<unsigned char> bytes(sizeof(packet));
-	std::memcpy(bytes.data(), &packet, sizeof(packet));
-
-	for (const auto& target : targets) {
-		if (target && target->player.PlayerID >= 0)
-			target->outgoing.job_push(bytes);
+		EnterCriticalSection(&cs);
+		const auto targets = clients;
+		LeaveCriticalSection(&cs);
+		for (const auto& target : targets) {
+			if (target && target->player.PlayerID >= 0)
+				target->outgoing.job_push(bytes);
+		}
 	}
 }
 
-void S2C_SendGameEndInfo(const PlayerInfo& winner)
+void S2C_SendGameStateInfo(unsigned char state)
 {
-	EnterCriticalSection(&cs);
-	const auto targets = clients;
-	LeaveCriticalSection(&cs);
+	const S2C_GameState packet{ sizeof(S2C_GameState), S2C_GAMESTATE, state };
+	SendGamePacket(packet);
+}
 
-	S2C_GameEnd packet{};
-	packet.size = static_cast<unsigned char>(sizeof(packet));
-	packet.type = S2C_GAMEEND;
-	packet.winner_id = winner.PlayerID;
-	std::memcpy(packet.winner_name, winner.name, sizeof(packet.winner_name));
-	packet.winner_name[sizeof(packet.winner_name) - 1] = '\0';
+void S2C_SendGameEndInfo(const S2C_GameEnd& packet, ClientSession* recipient)
+{
+	SendGamePacket(packet, recipient);
+}
 
-	std::vector<unsigned char> bytes(sizeof(packet));
-	std::memcpy(bytes.data(), &packet, sizeof(packet));
-
-	for (const auto& target : targets) {
-		if (target && target->player.PlayerID >= 0)
-			target->outgoing.job_push(bytes);
-	}
+void S2C_SendRestartVoteInfo(unsigned char votes, unsigned char requiredVotes,
+	ClientSession* recipient)
+{
+	const S2C_RestartVote packet{ sizeof(S2C_RestartVote), S2C_RESTARTVOTE, votes, requiredVotes };
+	SendGamePacket(packet, recipient);
 }
 
 void S2C_LogoutClient(SOCKET socket)

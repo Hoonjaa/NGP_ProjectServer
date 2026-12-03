@@ -6,6 +6,7 @@
 #include "Timer.h"
 #include "SpawnPoints.h"
 #include "Collision.h"
+#include <algorithm>
 #include <type_traits>
 #include <cstring>
 #include <iostream>
@@ -18,27 +19,99 @@ namespace {
 		Finished
 	};
 	GameState gameState = GameState::Waiting;
+	constexpr unsigned char requiredPlayers = 3;
+	S2C_GameEnd gameEndPacket{};
+
+	using Sessions = decltype(clients);
+
+	Sessions GetSessions()
+	{
+		EnterCriticalSection(&cs);
+		const auto sessions = clients;
+		LeaveCriticalSection(&cs);
+		return sessions;
+	}
+
+	unsigned char CountRestartVotes(const Sessions& sessions)
+	{
+		return static_cast<unsigned char>(std::count_if(sessions.begin(), sessions.end(),
+			[](const auto& session) {
+				return session && session->player.PlayerID >= 0 && session->votedToRestart;
+			}));
+	}
+
+	void StartGame()
+	{
+		gameState = GameState::Playing;
+		S2C_SendGameStateInfo(static_cast<unsigned char>(gameState));
+	}
+
+	void FinishGame(const PlayerInfo& winner)
+	{
+		if (gameState != GameState::Playing)
+			return;
+
+		gameState = GameState::Finished;
+		gameEndPacket = { sizeof(S2C_GameEnd), S2C_GAMEEND, winner.PlayerID, {} };
+		std::memcpy(gameEndPacket.winner_name, winner.name, sizeof(winner.name));
+		S2C_SendGameEndInfo(gameEndPacket);
+		S2C_SendRestartVoteInfo(0, requiredPlayers);
+	}
+
+	Timer countdownTimer(1.0 / 3.0, StartGame);
+
+	void StartCountdown(const Sessions& sessions)
+	{
+		constexpr SpawnPoint spawns[] = {
+			{-20.0f, -20.0f},
+			{ 20.0f, -15.0f},
+			{ 10.0f,  20.0f},
+		};
+		const bool restarting = gameState == GameState::Finished;
+		const int offset = rand() % requiredPlayers;
+
+		for (const auto& session : sessions) {
+			auto& player = session->player;
+			if (restarting) {
+				session->votedToRestart = false;
+				player.isalive = true;
+				player.HP = 200;
+				player.Kill = 0;
+				player.Death = 0;
+				player.AmmoCount = 30;
+				player.IsReroeading = false;
+				player.Respawn_time = 0;
+				player.Mujuck_time = 0;
+				player.w = player.a = player.s = player.d = 0;
+				for (auto* bullet : player.bullets)
+					delete bullet;
+				player.bullets.clear();
+			}
+
+			const auto& spawn = spawns[(player.PlayerID + offset) % requiredPlayers];
+			player.SetPosition(spawn.x, spawn.z);
+			S2C_SendPlayerMoveInfo(player.PlayerID, spawn.x, spawn.z);
+			S2C_SendOtherMoveInfo(player.PlayerID);
+		}
+
+		gameState = GameState::Countdown;
+		S2C_SendGameStateInfo(static_cast<unsigned char>(gameState));
+		countdownTimer.Reset();
+	}
+
+	void ReceiveRestartVote(const PacketJob& job, ClientSession& source)
+	{
+		if (gameState != GameState::Finished || job.packet.size() != sizeof(C2S_RestartVote)
+			|| source.votedToRestart) return;
+
+		source.votedToRestart = true;
+		const auto sessions = GetSessions();
+		const auto votes = CountRestartVotes(sessions);
+		S2C_SendRestartVoteInfo(votes, requiredPlayers);
+		if (votes == requiredPlayers)
+			StartCountdown(sessions);
+	}
 }
-constexpr int requiredPlayers = 3;
-int loggedInCount = 0;
-const PlayerInfo* winner = nullptr;
-
-void StartGame()
-{
-	gameState = GameState::Playing;
-	S2C_SendGameStateInfo(static_cast<unsigned char>(gameState));
-}
-
-void FinishGame(const PlayerInfo& winner)
-{
-	if (gameState != GameState::Playing)
-		return;
-
-	gameState = GameState::Finished;
-	S2C_SendGameEndInfo(winner);
-}
-
-Timer countdownTimer(1.0 / 3.0, StartGame);
 
 DWORD WINAPI worker_thread(LPVOID arg)
 {
@@ -65,17 +138,18 @@ DWORD WINAPI worker_thread(LPVOID arg)
 		std::cout << "Logic TPS: " << logicTimer.GetTPS() << std::endl;
 
 
-		if (!workContainer->TryPop(job)) {
-			StateCheckTimer.Update();
+		StateCheckTimer.Update();
+		if (!workContainer->TryPop(job))
 			continue;
-		}
 
 		if (job.kind == PacketJob::Kind::Stop)
 			break;
 		if (job.kind == PacketJob::Kind::Disconnect) {
 			S2C_LogoutClient(job.client_sock);
-			if (gameState == GameState::Countdown && loggedInCount < requiredPlayers)
+			if (gameState == GameState::Countdown)
 				CheckGameState();
+			if (gameState == GameState::Finished)
+				S2C_SendRestartVoteInfo(CountRestartVotes(GetSessions()), requiredPlayers);
 			continue;
 		}
 
@@ -92,19 +166,20 @@ DWORD WINAPI worker_thread(LPVOID arg)
 			sizeof(packetType)
 		);
 
-		if (packetType != C2S_LOGIN) {
-			bool loggedIn = false;
-			EnterCriticalSection(&cs);
-			for (const auto& session : clients) {
-				if (session && session->socket == job.client_sock &&
-					session->player.PlayerID >= 0) {
-					loggedIn = true;
-					break;
-				}
+		if (packetType == C2S_LOGIN) {
+			const auto session = C2S_RecvLoginInfo(job);
+			if (session && gameState == GameState::Finished) {
+				S2C_SendGameEndInfo(gameEndPacket, session.get());
+				S2C_SendRestartVoteInfo(CountRestartVotes(GetSessions()), requiredPlayers, session.get());
 			}
-			LeaveCriticalSection(&cs);
-			if (!loggedIn) continue;
+			continue;
 		}
+
+		const auto sessions = GetSessions();
+		const auto source = std::find_if(sessions.begin(), sessions.end(), [&](const auto& session) {
+			return session && session->socket == job.client_sock && session->player.PlayerID >= 0;
+		});
+		if (source == sessions.end()) continue;
 
 		if (gameState == GameState::Finished &&
 			(packetType == C2S_MOVEINFO || packetType == C2S_SHOOTINFO ||
@@ -113,12 +188,12 @@ DWORD WINAPI worker_thread(LPVOID arg)
 		}
 		switch (packetType)
 		{
-		case C2S_LOGIN:         C2S_RecvLoginInfo(job);          break;
 		case C2S_CHATINFO:		C2S_RecvChatInfo(job);			break;
 		case C2S_MOVEINFO:		C2S_RecvMoveInfo(job);			break;
 		case C2S_SHOOTINFO:		C2S_RecvShootInfo(job);			break;
 		case C2S_FORWARDINFO:	C2S_RecvForwardInfo(job);		break;
 		case C2S_RELOADING:		C2S_RecvReloadingInfo(job);		break;
+		case C2S_RESTARTVOTE:	ReceiveRestartVote(job, **source); break;
 		
 		default:
 			break;
@@ -132,24 +207,14 @@ void Logic()
 	if (gameState == GameState::Finished)
 		return;
 
-	EnterCriticalSection(&cs);
-	const auto targets = clients;
-	LeaveCriticalSection(&cs);
-
-	loggedInCount = 0;
-	for (const auto& source : targets) {
-		if (!source || source->player.PlayerID < 0)
-			continue;
-		loggedInCount++;
-		if (gameState == GameState::Playing && !winner &&
-			source->player.Kill >= 20) {
-			winner = &source->player;
+	const auto targets = GetSessions();
+	if (gameState == GameState::Playing) {
+		for (const auto& source : targets) {
+			if (source && source->player.PlayerID >= 0 && source->player.Kill >= 5) {
+				FinishGame(source->player);
+				return;
+			}
 		}
-	}
-
-	if (winner) {
-		FinishGame(*winner);
-		return;
 	}
 
 	if (gameState != GameState::Countdown) {
@@ -247,6 +312,10 @@ void CheckGameState()
 	if (gameState == GameState::Playing || gameState == GameState::Finished)
 		return;
 
+	const auto sessions = GetSessions();
+	const auto loggedInCount = std::count_if(sessions.begin(), sessions.end(), [](const auto& session) {
+		return session && session->player.PlayerID >= 0;
+	});
 	if (loggedInCount != requiredPlayers) {
 		if (gameState == GameState::Countdown) {
 			gameState = GameState::Waiting;
@@ -256,35 +325,7 @@ void CheckGameState()
 	}
 
 	if (gameState == GameState::Waiting) {
-		const SpawnPoint spawns[] = {
-			{-20.0f, -20.0f},
-			{ 20.0f, -15.0f},
-			{ 10.0f,  20.0f},
-		};
-
-		EnterCriticalSection(&cs);
-		const auto targets = clients;
-		LeaveCriticalSection(&cs);
-
-		for (const auto& session : targets) {
-			if (!session || session->player.PlayerID < 0)
-				return;
-		}
-
-		const int offset = rand() % 3;
-
-		for (const auto& session : targets) {
-			auto& player = session->player;
-			const auto& spawn = spawns[(player.PlayerID + offset) % 3];
-
-			player.SetPosition(spawn.x, spawn.z);
-			S2C_SendPlayerMoveInfo(player.PlayerID, spawn.x, spawn.z);
-			S2C_SendOtherMoveInfo(player.PlayerID);
-		}
-
-		gameState = GameState::Countdown;
-		S2C_SendGameStateInfo(static_cast<unsigned char>(gameState));
-		countdownTimer.Reset();
+		StartCountdown(sessions);
 		return;
 	}
 

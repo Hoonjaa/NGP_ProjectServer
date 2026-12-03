@@ -1,7 +1,8 @@
 #pragma once
 #include "Header/ServerTypes.h"
+#include "Header/Protocol.h"
 
-void C2S_RecvLoginInfo(PacketJob job);
+std::shared_ptr<ClientSession> C2S_RecvLoginInfo(const PacketJob& job);
 void C2S_RecvMoveInfo(PacketJob job);
 void C2S_RecvShootInfo(PacketJob job);
 void C2S_RecvChatInfo(PacketJob job);
@@ -21,6 +22,8 @@ void S2C_SendOtherShootInfo(short player_id, float3 pos);
 void S2C_SendBulletMoveInfo(short player_id, unsigned int index, float3 pos);
 void S2C_SendBulletDeleteInfo(short player_id, unsigned int index);
 void S2C_SendGameStateInfo(unsigned char state);
-void S2C_SendGameEndInfo(const PlayerInfo& winner);
+void S2C_SendGameEndInfo(const S2C_GameEnd& packet, ClientSession* recipient = nullptr);
+void S2C_SendRestartVoteInfo(unsigned char votes, unsigned char requiredVotes,
+	ClientSession* recipient = nullptr);
 
 void S2C_LogoutClient(SOCKET socket);
