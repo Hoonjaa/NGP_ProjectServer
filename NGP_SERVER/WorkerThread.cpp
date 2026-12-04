@@ -167,10 +167,17 @@ DWORD WINAPI worker_thread(LPVOID arg)
 		);
 
 		if (packetType == C2S_LOGIN) {
-			const auto session = C2S_RecvLoginInfo(job);
-			if (session && gameState == GameState::Finished) {
-				S2C_SendGameEndInfo(gameEndPacket, session.get());
-				S2C_SendRestartVoteInfo(CountRestartVotes(GetSessions()), requiredPlayers, session.get());
+			if (gameState == GameState::Waiting) {
+				C2S_RecvLoginInfo(job);
+			}
+			else {
+				for (const auto& session : GetSessions()) {
+					if (session && session->socket == job.client_sock &&
+						session->player.PlayerID < 0) {
+						shutdown(session->socket, SD_BOTH);
+						break;
+					}
+				}
 			}
 			continue;
 		}
@@ -283,6 +290,8 @@ void PlayerInfo::Update()
 			Mujuck_time = 3.0f;
 			isalive = true;
 			HP = 200;
+			AmmoCount = 30;
+			IsReroeading = false;
 			SpawnPoint spawn = Points[rand() % 5];
 			SetPosition(spawn.x, spawn.z);
 			S2C_SendRespawnInfo(PlayerID, Pos_x, Pos_z);
@@ -309,13 +318,20 @@ void PlayerInfo::Update()
 
 void CheckGameState()
 {
-	if (gameState == GameState::Playing || gameState == GameState::Finished)
-		return;
-
 	const auto sessions = GetSessions();
 	const auto loggedInCount = std::count_if(sessions.begin(), sessions.end(), [](const auto& session) {
 		return session && session->player.PlayerID >= 0;
 	});
+
+	if (loggedInCount <= 1 && gameState != GameState::Waiting) {
+		gameState = GameState::Waiting;
+		S2C_SendGameStateInfo(static_cast<unsigned char>(gameState));
+		return;
+	}
+
+	if (gameState == GameState::Playing || gameState == GameState::Finished)
+		return;
+
 	if (loggedInCount != requiredPlayers) {
 		if (gameState == GameState::Countdown) {
 			gameState = GameState::Waiting;
