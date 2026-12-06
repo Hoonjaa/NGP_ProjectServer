@@ -13,7 +13,6 @@ enum PACKET_TYPE {
 	S2C_LOGINRESULT,
 	S2C_OTHERLOGIN,
 	S2C_CHAT,
-	S2C_KILLLOG,
 	S2C_HITINFO,
 	S2C_DEATH,
 	S2C_REASPAWN,
@@ -24,7 +23,6 @@ enum PACKET_TYPE {
 	S2C_BULLETMOVE,
 	S2C_BULLETDELETE,
 	S2C_OTHERRELOADING,
-	S2C_CANTMOVE,
 	S2C_GAMESTATE,
 	S2C_GAMESTART,
 	S2C_GAMEEND,
@@ -111,11 +109,6 @@ struct S2C_Chat {	//S2C_CHAT
 	char msg[MAX_CHAT_MSG_LEN]; // 채팅 메시지
 };
 
-struct S2C_KillLog {	//S2C_KILLLOG 
-	unsigned char size;
-	PACKET_TYPE   type;
-};
-
 struct S2C_HitInfo {	//S2C_HITINFO
 	unsigned char size;
 	PACKET_TYPE   type;
@@ -190,11 +183,6 @@ struct S2C_OtherReloading {	//S2C_OTHERRELOADING
 	unsigned char size;
 	PACKET_TYPE   type;
 	short player_id;
-};
-
-struct S2C_CantMove {	//S2C_CANTMOVE
-	unsigned char size;
-	PACKET_TYPE   type;
 };
 
 struct S2C_GameState {
