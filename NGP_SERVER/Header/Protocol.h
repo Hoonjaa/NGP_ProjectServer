@@ -24,7 +24,6 @@ enum PACKET_TYPE {
 	S2C_BULLETDELETE,
 	S2C_OTHERRELOADING,
 	S2C_GAMESTATE,
-	S2C_GAMESTART,
 	S2C_GAMEEND,
 	S2C_OTHERLOGOUT,
 	C2S_RESTARTVOTE,
@@ -189,11 +188,6 @@ struct S2C_GameState {
 	unsigned char size;
 	PACKET_TYPE   type;
 	unsigned char state;
-};
-
-struct S2C_GameStart {	//S2C_GAMESTART
-	unsigned char size;
-	PACKET_TYPE   type;
 };
 
 struct S2C_GameEnd {	//S2C_GAMEEND
